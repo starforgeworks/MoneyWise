@@ -508,12 +508,14 @@ function plan(){
   day=d=>ev.filter(t=>+t.date.slice(8)===d).reduce((a,t)=>a+ +t.amount,0),
   disc=ev.reduce((a,t)=>a+ +t.amount,0),tdy=day(dom),days=D-dom+1,allow=(lim-(disc-tdy))/days,
   wd=(n.getDay()+6)%7,ws=Math.max(1,dom-wd),we=Math.min(D,dom+6-wd),before=ev.filter(t=>+t.date.slice(8)<ws).reduce((a,t)=>a+ +t.amount,0),
-  spentW=disc-before,allowW=(lim-before)*(we-ws+1)/(D-ws+1),proj=dom<3?Math.max(disc,lim):disc/dom*D;
+  spentW=disc-before,allowW=(lim-before)*(we-ws+1)/(D-ws+1),early=dom<7,proj=early?Math.max(disc,lim):disc/dom*D;
   const first=TX().filter(t=>t.type==="expense").map(t=>t.date).sort()[0]||today(),d0=first.startsWith(k)?+first.slice(8):first<k?1:dom;
   let streak=0;for(let d=dom-1;d>=d0;d--){const sb=ev.filter(t=>+t.date.slice(8)<d).reduce((a,t)=>a+ +t.amount,0);if(day(d)<=(lim-sb)/(D-d+1)+0.5)streak++;else break}
   if(streak&&tdy<=allow)streak++;
   const ss=spreadSav(k),goal=inc*tg/100,aside=sums(k).aside-ss.posted+ss.share,projSave=inc-fixed-proj;
-  return{inc,tg,fixed,lim,disc,tdy,days,dom,D,allow,left:allow-tdy,proj,allowW,spentW,leftW:allowW-spentW,weDays:we-dom+1,streak,goal,aside,spShare:ss.share,projSave};
+  /* what overspending today (or this week) does to the days after it */
+  const rest=days-1,nextDaily=rest>0?(lim-disc)/rest:null,wkAfter=D-we,weekFull=(lim-before)/(D-ws+1)*7,nextWeek=wkAfter>0?(lim-disc)/wkAfter*Math.min(7,wkAfter):null;
+  return{inc,tg,fixed,lim,disc,tdy,days,dom,D,allow,left:allow-tdy,proj,early,allowW,spentW,leftW:allowW-spentW,weDays:we-dom+1,streak,goal,aside,spShare:ss.share,projSave,rest,nextDaily,wkAfter,weekFull,nextWeek};
 }
 const wishReady=w=>Date.now()-w.addedAt>=864e5;
 
@@ -628,8 +630,8 @@ function alerts(){
   if(!p) L.push({l:"info",m:"Set your income and savings target in <b>Settings ⚙️</b>, or add your salary as a repeating income, to get a spending limit."});
   else if(p.lim<=0) L.push({l:"bad",m:"Bills plus your savings target use up all of your income. Lower the target or review your bills."});
   else if(p.disc>p.lim) L.push({l:"bad",m:`Everyday spending is <b>${fmt(p.disc-p.lim)}</b> over plan this month. Extra spending now comes out of your savings.`});
-  else if(S.settings.period==="week"&&p.leftW<0) L.push({l:"warn",m:`You're over this week's limit by <b>${fmt(-p.leftW)}</b>.`});
-  else if(S.settings.period!=="week"&&p.left<0) L.push({l:"warn",m:`You're over today's limit by <b>${fmt(-p.left)}</b>.`});
+  else if(S.settings.period==="week"&&p.leftW<0) L.push({l:"warn",hero:1,m:p.nextWeek!=null?`You went ${fmt(-p.leftW)} over this week's limit. Next week's limit is now ${fmt(Math.max(0,p.nextWeek))}.`:`You went ${fmt(-p.leftW)} over this week's limit. The extra comes out of this month's savings.`});
+  else if(S.settings.period!=="week"&&p.left<0) L.push({l:"warn",hero:1,m:p.nextDaily!=null?`You went ${fmt(-p.left)} over today's limit. Your daily limit from tomorrow is ${fmt(Math.max(0,p.nextDaily))} (was ${fmt(p.allow)}).`:`You went ${fmt(-p.left)} over today's limit. It's the last day of the month, so the extra comes out of this month's savings.`});
   else if(p.dom>=5&&p.proj>p.lim*1.05) L.push({l:"warn",m:`At this pace everyday spending reaches <b>${fmt(p.proj)}</b> against a plan of ${fmt(p.lim)}.`});
   live(S.bills).map(b=>({b,s:bst(b)})).filter(x=>!x.s.paid&&x.s.d<=3).sort((a,b)=>a.s.d-b.s.d).forEach(x=>L.push({l:x.s.d<0?"bad":"warn",m:`<b>${esc(x.b.name)}</b>: ${x.s.txt.toLowerCase()} · ${fmt(bAmt(x.b))}`}));
   carrying().forEach(c=>{const cdue=cardDue(c.id);L.push({l:"bad",m:`<b>${esc(c.name)}</b> is carrying <b>${fmt(cdue)}</b>. At about ${cardRate()}% a month that costs roughly <b>${fmt(cdue*cardRate()/100)} a month</b> in interest. Clearing it beats any savings return.`})});
@@ -675,25 +677,35 @@ function donut(k){
 const barH=(pc,col)=>`<div class="bar"><i style="width:${Math.max(0,Math.min(100,pc))}%;background:${col}"></i></div>`;
 function home(){
   const k=cm(),s=sums(k),q=sums(pm(k)),p=plan();$("mon").textContent=mname(k);
-  $("al").innerHTML=alerts().map(a=>`<div class="alert ${a.l}"><span>${IC[a.l]}</span><span>${a.m}</span></div>`).join("");
+  $("al").innerHTML=alerts().filter(a=>!a.hero).map(a=>`<div class="alert ${a.l}"><span>${IC[a.l]}</span><span>${a.m}</span></div>`).join("");
   let h,heroV=null;
   if(p){
     const wk=S.settings.period==="week",lim=wk?p.allowW:p.allow,spent=wk?p.spentW:p.tdy,left=wk?p.leftW:p.left;
     const pc=lim>0?spent/lim*100:100,col=left<0?"var(--r)":pc>80?"var(--a)":"var(--g)",nx=target(addM(k,1)),need=Math.max(0,p.goal-p.aside);
-    heroV=left;
-    h=`<div class="card"><h3>Left to spend ${wk?"this week":"today"}</h3><div class="big" style="color:${left<0?"var(--r)":"inherit"}">${fmt(left)}</div>${barH(pc,col)}
-      <div class="m sm">${wk?`Week limit ${fmt(Math.max(0,lim))} · spent ${fmt(spent)} · ${p.weDays} day${p.weDays>1?"s":""} left this week`:`Daily limit ${fmt(Math.max(0,lim))} · spent today ${fmt(spent)} · ${p.days} days left`}</div>
+    const over=left<0,nxt=wk?p.nextWeek:p.nextDaily,monthGone=p.lim-p.disc<=0;
+    let top;
+    if(!over){heroV=left;
+      top=`<h3>Left to spend ${wk?"this week":"today"}</h3><div class="big">${fmt(left)}</div>${barH(pc,col)}
+      <div class="m sm">${wk?`Week limit ${fmt(Math.max(0,lim))} · spent ${fmt(spent)} · ${p.weDays} day${p.weDays>1?"s":""} left this week`:`Daily limit ${fmt(Math.max(0,lim))} · spent today ${fmt(spent)} · ${p.days} days left`}</div>`}
+    else if(nxt==null||monthGone){heroV=null;
+      top=`<h3>${wk?"This week":"Today"}: ${fmt(-left)} over your limit</h3><div class="big" style="color:var(--r)">${fmt(0)}<span class="sm m" style="font-weight:600"> left to spend this month</span></div>${barH(100,"var(--r)")}
+      <div class="sm">You spent ${fmt(spent)} against ${wk?"this week's":"today's"} limit of ${fmt(Math.max(0,lim))}. ${monthGone?`This month's spending budget is used up, so anything more comes out of your ${fmt(p.goal)} savings target.`:`It's the end of the month, so the extra comes out of this month's savings.`}</div>`}
+    else{const was=wk?p.weekFull:p.allow,cut=was-nxt;heroV=Math.round(nxt);
+      top=`<h3>${wk?"This week":"Today"}: ${fmt(-left)} over your limit</h3>
+      <div class="big"><span class="bn">${fmt(nxt)}</span><span class="sm m" style="font-weight:600"> ${wk?"limit for next week":"a day from tomorrow"}</span></div>${barH(100,"var(--r)")}
+      <div class="sm">You spent ${fmt(spent)} against ${wk?"this week's":"today's"} limit of ${fmt(Math.max(0,lim))}. The extra ${fmt(-left)} is spread over the ${wk?`remaining ${p.wkAfter} days of the month`:`next ${p.rest} day${p.rest>1?"s":""}`}, so your ${wk?"limit for a full week":"daily limit"} drops from ${fmt(was)} to <b>${fmt(nxt)}</b>${cut>=1?` (${fmt(cut)} less${wk?" a week":" each day"})`:""}.</div>`}
+    h=`<div class="card">${top}
       ${p.streak>=2?`<div class="sm" style="margin-top:6px">🔥 <b>${p.streak} days</b> in a row within your limit</div>`:""}
       <button class="btn g w" id="afo" style="margin-top:12px">🤔 Can I afford this?</button></div>
     <div class="card"><h3>Savings target ${f1(p.tg)}% · ${fmt(p.goal)}</h3>
       <div class="sm">Put aside so far <b>${fmt(p.aside)}</b></div>${barH(p.goal>0?p.aside/p.goal*100:0,"var(--ac)")}
       ${p.spShare>0?`<div class="m sm">Includes ${fmt(p.spShare)} this month for savings you pay every few months</div>`:""}
-      <div class="sm">At this pace you'll have <b class="${p.projSave>=p.goal?"up":"out"}">${fmt(p.projSave)}</b> left at month end</div>
+      <div class="sm">${p.early?(p.disc>p.lim?`You've already spent more than this month's budget. At most <b class="out">${fmt(p.projSave)}</b> will be left at month end`:`Keep to your limit and you'll have <b class="up">${fmt(p.projSave)}</b> left at month end`):`At this pace you'll have <b class="${p.projSave>=p.goal?"up":"out"}">${fmt(p.projSave)}</b> left at month end`}</div>
       <div class="m sm" style="margin-top:4px">Next month's target ${f1(nx)}%</div>
       ${need>0?`<button class="btn w" id="pya" style="margin-top:12px" data-n="${Math.round(need)}">Put aside ${fmt(need)} now</button>`:`<div class="sm up" style="margin-top:10px">✅ Target put aside this month</div>`}</div>`;
   } else h='<div class="card" style="grid-column:1/-1"><h3>Spending limit</h3><div class="m">Add your expected monthly income and savings target in Settings ⚙️ to see how much you can spend.</div></div>';
   $("hero").innerHTML=h;$("sts").innerHTML=stats(s,q);
-  if(heroV!=null)countUp($("hero").querySelector(".big"),"hero",Math.round(heroV));
+  if(heroV!=null)countUp($("hero").querySelector(".bn")||$("hero").querySelector(".big"),"hero",Math.round(heroV));
   /* missed days */
   const ms=missed(),late=new Date().getHours()>=20;
   const dayRow=(d,lbl)=>`<div class="li"><span><b>${lbl||wday(d)+" "+fdate(d)}</b></span><span class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn s" data-a="msadd" data-id="${d}">+ Add</button><button class="btn g s" data-a="msno" data-id="${d}">No spending</button></span></div>`;
